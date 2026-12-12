@@ -1,0 +1,16 @@
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    uses: fenocroft/.github/.github/workflows/release-plugin.yml@main
+    with:
+      slug: github
+      language: rust
+      dry_run: ${{ github.event_name == 'workflow_dispatch' }}
+    secrets:
+      CATALOG_PR_TOKEN: ${{ secrets.CATALOG_PR_TOKEN }}

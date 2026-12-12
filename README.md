@@ -50,3 +50,20 @@ cargo test --locked
 ```
 
 Tests use synthetic data and local mock HTTP servers. They cover the schema budget, conditional polling and rate limits, event filters, lockfile omission, failing-step extraction, and GitHub Cloud/GHES request handling.
+
+## Container or native binary
+
+Build locally with rootless Podman (or replace `podman` with `docker`). The first command after the build checks the schema without any credentials.
+
+```sh
+podman build -t localhost/feno-mcp-github:local .
+podman run --rm --network=none localhost/feno-mcp-github:local --tools-json
+# Export the variables described above before launching the connector.
+podman run --rm -i --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+  --env GITHUB_TOKEN \
+  localhost/feno-mcp-github:local
+```
+
+Use `-i` without a TTY: MCP JSON-RPC uses stdin and stdout. The image runs as UID 65532. Pass secrets by environment variable name at runtime, never as build arguments.
+
+For a release with a published image, `feno plugin install github --method container` and `feno plugin enable github --agent <agent-id> --method container` select the catalog's pinned GHCR image. Use `--method binary` for a native archive. Both modes expose the same tools and require the same host policy. See the [catalog guide](https://github.com/fenocroft/feno-plugins#native-and-container-delivery).

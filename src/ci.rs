@@ -5,10 +5,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, FixedOffset};
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::Value;
+use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use vte::{Parser, Perform};
 use zip::ZipArchive;
 
@@ -240,11 +240,12 @@ fn exact_step_log(archive: &mut LogArchive, job: &Value, steps: &[Value]) -> Opt
             let mut matching = archive
                 .file_names()
                 .filter_map(|name| {
+                    let name = name.ok()?;
                     let (folder, filename) = name.rsplit_once('/')?;
                     let (number, step) = filename.strip_suffix(".txt")?.split_once('_')?;
                     ((folder == job_name || folder == safe_name)
                         && (step == step_name || step == safe_step))
-                        .then(|| (number.parse::<u64>().ok(), name))
+                        .then(|| (number.parse::<u64>().ok(), name.to_string()))
                 })
                 .collect::<Vec<_>>();
             // The archived step number can differ across runners. Require
@@ -298,8 +299,8 @@ fn strip_controls(log: &str) -> String {
     output.0
 }
 
-fn timestamp(text: &str) -> Option<DateTime<FixedOffset>> {
-    DateTime::parse_from_rfc3339(text).ok()
+fn timestamp(text: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(text, &Rfc3339).ok()
 }
 
 fn log_tail(log: &str, job: &Value, failed_only: bool, lines: usize, bytes: usize) -> String {
@@ -314,8 +315,8 @@ fn log_tail(log: &str, job: &Value, failed_only: bool, lines: usize, bytes: usiz
                 .iter()
                 .rev()
                 .find_map(|prior| timestamp(string(prior, "completed_at")));
-            if prior_end.is_some_and(|prior| prior.timestamp() == start.timestamp()) {
-                start += chrono::TimeDelta::seconds(1);
+            if prior_end.is_some_and(|prior| prior.unix_timestamp() == start.unix_timestamp()) {
+                start = start.checked_add(Duration::SECOND)?;
             }
             let end = all[index + 1..]
                 .iter()
@@ -339,7 +340,7 @@ fn log_tail(log: &str, job: &Value, failed_only: bool, lines: usize, bytes: usiz
             previous_in_step = windows.iter().any(|(start, end, completed)| {
                 time >= *start
                     && end.is_none_or(|end| time < end)
-                    && completed.is_none_or(|done| time.timestamp() <= done.timestamp())
+                    && completed.is_none_or(|done| time.unix_timestamp() <= done.unix_timestamp())
             });
         }
         if !whole_log && !previous_in_step {
@@ -361,4 +362,29 @@ fn log_tail(log: &str, job: &Value, failed_only: bool, lines: usize, bytes: usiz
         let _ = writeln!(output, "{line}");
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::log_tail;
+    use serde_json::json;
+
+    #[test]
+    fn failing_step_window_compares_offsets_and_fractional_seconds() {
+        let job = json!({"steps": [
+            {"conclusion": "success", "completed_at": "2026-01-01T01:00:01+01:00"},
+            {"conclusion": "failure", "started_at": "2026-01-01T00:00:01Z", "completed_at": "2026-01-01T00:00:03Z"},
+            {"conclusion": "success", "started_at": "2026-01-01T01:00:03.5+01:00"}
+        ]});
+        let log = concat!(
+            "2026-01-01T00:00:01.9Z ambiguous previous step\n",
+            "2026-01-01T00:00:02Z failure starts\n",
+            "2026-01-01T00:00:03.499Z final failure line\n",
+            "2026-01-01T00:00:03.5Z next step starts\n",
+        );
+        assert_eq!(
+            log_tail(log, &job, true, 10, 1024),
+            "failure starts\nfinal failure line\n"
+        );
+    }
 }

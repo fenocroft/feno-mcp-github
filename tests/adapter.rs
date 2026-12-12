@@ -4,13 +4,13 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use chrono::{TimeDelta, Utc};
 use feno_mcp_github::GitHub;
 use feno_plugin_sdk::{
     events::Sep3415EventSource,
     testing::{assert_token_budget, spawn_tools_events},
 };
 use serde_json::{Value, json};
+use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use wiremock::{
     Mock, MockServer, Request, Respond, ResponseTemplate,
     matchers::{body_json, header, method, path, query_param},
@@ -26,7 +26,9 @@ fn plugin(server: &MockServer) -> GitHub {
 }
 
 fn future_timestamp() -> String {
-    (Utc::now() + TimeDelta::seconds(2)).to_rfc3339()
+    (OffsetDateTime::now_utc() + Duration::seconds(2))
+        .format(&Rfc3339)
+        .unwrap()
 }
 
 async fn get(server: &MockServer, endpoint: &str, body: Value) {
@@ -198,7 +200,9 @@ async fn polls_conditionally_deduplicates_and_honors_rate_limit_backoff() {
                         .insert_header("x-ratelimit-remaining", "0")
                         .insert_header(
                             "x-ratelimit-reset",
-                            (Utc::now().timestamp() + 120).to_string().as_str(),
+                            (OffsetDateTime::now_utc().unix_timestamp() + 120)
+                                .to_string()
+                                .as_str(),
                         )
                 }
                 _ => panic!("poll did not preserve GitHub backoff"),

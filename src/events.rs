@@ -17,6 +17,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::Mutex;
 
 use crate::{
@@ -647,9 +648,12 @@ fn poll_pulls(
                     let updated = if stamp > previous_poll {
                         upstream_updated
                     } else {
-                        observed = chrono::DateTime::from_timestamp_millis(request.now as i64)
-                            .expect("current timestamp is representable")
-                            .to_rfc3339();
+                        observed = OffsetDateTime::from_unix_timestamp_nanos(
+                            i128::from(request.now) * 1_000_000,
+                        )
+                        .expect("current timestamp is representable")
+                        .format(&Rfc3339)
+                        .expect("current timestamp can be formatted as RFC 3339");
                         &observed
                     };
                     if *previous_draft && !draft {
@@ -723,9 +727,10 @@ fn log_record(timestamp: &str, entry: &Value) -> Option<(u64, u64, u32)> {
 }
 
 fn date_ms(value: &str) -> Option<u64> {
-    chrono::DateTime::parse_from_rfc3339(value)
+    OffsetDateTime::parse(value, &Rfc3339)
         .ok()?
-        .timestamp_millis()
+        .unix_timestamp_nanos()
+        .div_euclid(1_000_000)
         .try_into()
         .ok()
 }
@@ -840,4 +845,17 @@ fn retry_delay(headers: &HeaderMap, status: StatusCode, now: u64) -> Option<u64>
             .unwrap_or(60_000)
             .max(1_000)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::date_ms;
+
+    #[test]
+    fn event_watermarks_use_utc_epoch_milliseconds() {
+        assert_eq!(date_ms("1970-01-01T01:00:00.123456+01:00"), Some(123));
+        assert_eq!(date_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(date_ms("1969-12-31T23:59:59.999999Z"), None);
+        assert_eq!(date_ms("1970-01-01T00:00:00"), None);
+    }
 }
